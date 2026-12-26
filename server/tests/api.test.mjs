@@ -162,7 +162,7 @@ function fakeProvider() {
 async function withServer(options, run) {
   const app = createApp(options);
   const server = await new Promise((resolve) => {
-    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    const s = app.listen(0, '0.0.0.0', () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
