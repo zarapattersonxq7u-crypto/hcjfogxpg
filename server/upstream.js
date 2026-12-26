@@ -21,9 +21,44 @@ export function createUpstream(options = {}) {
   const trimmedKey = typeof key === 'string' ? key.trim() : '';
   const configured = trimmedKey.length > 0;
 
+  const now = options.now || (() => Date.now());
+  const defaultRateLimitMs = Number(
+    options.rateLimitCooldownMs || process.env.UPSTREAM_RATE_LIMIT_COOLDOWN_MS || 30_000,
+  );
+  const MAX_RATE_LIMIT_MS = 5 * 60_000;
+  let cooldownUntil = 0;
+
+  function parseRetryAfter(value) {
+    if (!value) return null;
+    const trimmed = String(value).trim();
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, MAX_RATE_LIMIT_MS);
+    const timestamp = Date.parse(trimmed);
+    if (!Number.isNaN(timestamp)) {
+      const remaining = timestamp - now();
+      return remaining > 0 ? Math.min(remaining, MAX_RATE_LIMIT_MS) : null;
+    }
+    return null;
+  }
+
+  function rateLimitedError(waitMs) {
+    const safeWait = waitMs > 0 ? waitMs : defaultRateLimitMs;
+    const seconds = Math.max(1, Math.ceil(safeWait / 1000));
+    return new AppError(
+      'RATE_LIMITED',
+      `تم تجاوز حد الطلبات المسموح به لدى مزوّد البيانات. نعرض بيانات محفوظة إن توفرت، ويمكن إعادة المحاولة بعد ${seconds} ثانية.`,
+      429,
+      { retryAfterSeconds: seconds },
+    );
+  }
+
   async function request(path) {
     if (!configured) {
       throw new AppError('NOT_CONFIGURED', NOT_CONFIGURED_MESSAGE, 503);
+    }
+    const currentTime = now();
+    if (currentTime < cooldownUntil) {
+      throw rateLimitedError(cooldownUntil - currentTime);
     }
     const url = `${baseUrl.replace(/\/+$/, '')}/${encodeURIComponent(trimmedKey)}/${path}`;
     const controller = new AbortController();
@@ -59,11 +94,9 @@ export function createUpstream(options = {}) {
     }
 
     if (response.status === 429) {
-      throw new AppError(
-        'RATE_LIMITED',
-        'تم تجاوز حد الطلبات المسموح به لدى مزوّد البيانات. نعرض بيانات محفوظة إن توفرت، ويمكن إعادة المحاولة بعد دقيقة.',
-        429,
-      );
+      const waitMs = parseRetryAfter(response.headers?.get?.('retry-after')) ?? defaultRateLimitMs;
+      cooldownUntil = now() + waitMs;
+      throw rateLimitedError(waitMs);
     }
     if (response.status === 401 || response.status === 403) {
       throw new AppError(

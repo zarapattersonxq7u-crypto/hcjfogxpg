@@ -320,3 +320,56 @@ test('upstream maps rate limit, rejection, timeout and unreachable to Arabic use
     (err) => err.code === 'UPSTREAM_TIMEOUT' && err.status === 504,
   );
 });
+
+test('upstream honors Retry-After and stops calling the provider while rate-limit cooldown is active', async () => {
+  let clock = 1_000_000;
+  let calls = 0;
+  const upstream = createUpstream({
+    key: 'test-key',
+    now: () => clock,
+    fetchImpl: async () => {
+      calls += 1;
+      return {
+        status: 429,
+        ok: false,
+        headers: { get: (name) => (String(name).toLowerCase() === 'retry-after' ? '45' : null) },
+        text: async () => '{}',
+      };
+    },
+  });
+
+  await assert.rejects(
+    () => upstream.request('x'),
+    (err) => err.code === 'RATE_LIMITED' && err.status === 429 && err.details?.retryAfterSeconds === 45,
+  );
+  assert.equal(calls, 1);
+
+  clock += 10_000;
+  await assert.rejects(
+    () => upstream.request('x'),
+    (err) => err.code === 'RATE_LIMITED' && err.status === 429 && err.details?.retryAfterSeconds === 35,
+  );
+  assert.equal(calls, 1, 'no upstream calls are made during the cooldown window');
+
+  clock += 40_000;
+  await assert.rejects(() => upstream.request('x'), (err) => err.code === 'RATE_LIMITED');
+  assert.equal(calls, 2, 'requests resume once the cooldown window has passed');
+});
+
+test('upstream uses a default cooldown when 429 has no Retry-After header', async () => {
+  let clock = 5_000_000;
+  let calls = 0;
+  const upstream = createUpstream({
+    key: 'test-key',
+    now: () => clock,
+    rateLimitCooldownMs: 20_000,
+    fetchImpl: async () => {
+      calls += 1;
+      return { status: 429, ok: false, text: async () => '{}' };
+    },
+  });
+  await assert.rejects(() => upstream.request('x'), (err) => err.code === 'RATE_LIMITED' && err.details?.retryAfterSeconds === 20);
+  clock += 5_000;
+  await assert.rejects(() => upstream.request('x'), (err) => err.code === 'RATE_LIMITED' && err.details?.retryAfterSeconds === 15);
+  assert.equal(calls, 1);
+});

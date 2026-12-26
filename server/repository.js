@@ -27,7 +27,8 @@ const COVERAGE_NOTE =
 const TTL = {
   live: 20_000,
   todayFixtures: 60_000,
-  otherFixtures: 5 * 60_000,
+  futureFixtures: 10 * 60_000,
+  pastFixtures: 12 * 60 * 60_000,
   detailsLive: 45_000,
   detailsOther: 10 * 60_000,
   catalog: 12 * 60 * 60_000,
@@ -85,7 +86,8 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
       throw new AppError('INVALID_LEAGUE', 'معرّف الدوري غير صحيح.', 400);
     }
 
-    const ttlMs = date === todayKey ? TTL.todayFixtures : TTL.otherFixtures;
+    const ttlMs =
+      date === todayKey ? TTL.todayFixtures : date < todayKey ? TTL.pastFixtures : TTL.futureFixtures;
     const loader = async () => {
       const path = normalizedLeagueId
         ? `eventsday.php?d=${date}&l=${normalizedLeagueId}`

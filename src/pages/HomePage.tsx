@@ -116,19 +116,19 @@ export default function HomePage() {
         </div>
         <div className="hero__stats">
           <div className="stat">
-            <span className="stat__value">{isLoadingDay ? '—' : fixtures.length + (isToday ? liveNow.filter((f) => !fixtures.some((d) => d.id === f.id)).length : 0)}</span>
+            <span className="stat__value">{!day.data ? '—' : fixtures.length + (isToday ? liveNow.filter((f) => !fixtures.some((d) => d.id === f.id)).length : 0)}</span>
             <span className="stat__label">مباريات {relativeDayLabel(date, todayKey)}</span>
           </div>
           <div className="stat stat--live">
-            <span className="stat__value">{liveNow.length}</span>
+            <span className="stat__value">{live.data ? liveNow.length : '—'}</span>
             <span className="stat__label">مباشر الآن</span>
           </div>
           <div className="stat">
-            <span className="stat__value">{isLoadingDay ? '—' : upcomingRest.length}</span>
+            <span className="stat__value">{!day.data ? '—' : upcomingRest.length}</span>
             <span className="stat__label">لم تبدأ</span>
           </div>
           <div className="stat">
-            <span className="stat__value">{isLoadingDay ? '—' : finishedRest.length}</span>
+            <span className="stat__value">{!day.data ? '—' : finishedRest.length}</span>
             <span className="stat__label">انتهت</span>
           </div>
         </div>
