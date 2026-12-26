@@ -2,6 +2,7 @@ import type {
   ConfigResponse,
   FixtureDetailsResponse,
   FixtureListResponse,
+  LeagueOverviewResponse,
   LeagueResponse,
   LeaguesResponse,
   SearchResponse,
@@ -68,6 +69,8 @@ export const api = {
   fixture: (id: string) => request<FixtureDetailsResponse>(`/api/fixture/${encodeURIComponent(id)}`),
   leagues: () => request<LeaguesResponse>('/api/leagues'),
   league: (key: string) => request<LeagueResponse>(`/api/leagues/${encodeURIComponent(key)}`),
+  leagueOverview: (key: string) =>
+    request<LeagueOverviewResponse>(`/api/leagues/${encodeURIComponent(key)}/overview`),
   search: (query: string) => request<SearchResponse>(`/api/search?q=${encodeURIComponent(query)}`),
   teamFixtures: (teamId: string) =>
     request<TeamFixturesResponse>(`/api/team-fixtures?id=${encodeURIComponent(teamId)}`),

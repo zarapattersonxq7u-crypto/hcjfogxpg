@@ -82,6 +82,10 @@ export function createApp({ repository, staticDir = DEFAULT_STATIC_DIR } = {}) {
     res.json(await repo.leagueByKey(req.params.key));
   });
 
+  app.get('/api/leagues/:key/overview', async (req, res) => {
+    res.json(await repo.leagueOverview(req.params.key));
+  });
+
   app.get('/api/search', async (req, res) => {
     res.json(await repo.search(singleQueryValue(req.query.q)));
   });

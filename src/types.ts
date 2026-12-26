@@ -115,12 +115,64 @@ export interface League {
   key: string;
   nameAr: string;
   countryAr: string;
+  group: string | null;
   kind: string;
   providerId: string | null;
   nameEn: string | null;
   badge: string | null;
   season: string | null;
   available: boolean;
+  hidden?: boolean;
+}
+
+export interface StandingRow {
+  rank: number;
+  teamId: string | null;
+  team: string;
+  badge: string | null;
+  played: number | null;
+  win: number | null;
+  draw: number | null;
+  loss: number | null;
+  goalsFor: number | null;
+  goalsAgainst: number | null;
+  goalDifference: number | null;
+  points: number | null;
+  form: string | null;
+}
+
+export interface StandingsGroup {
+  name: string | null;
+  rows: StandingRow[];
+}
+
+export interface Standings {
+  available: boolean;
+  season: string | null;
+  groups: StandingsGroup[];
+  note?: string | null;
+}
+
+export interface LeagueSections {
+  live: Fixture[];
+  today: Fixture[];
+  tomorrow: Fixture[];
+  upcoming: Fixture[];
+  finished: Fixture[];
+  postponed: Fixture[];
+}
+
+export interface LeagueOverviewResponse {
+  league: League;
+  available: boolean;
+  todayKey: string;
+  tomorrowKey: string;
+  timezone: string;
+  season: string | null;
+  sections: LeagueSections;
+  total: number;
+  standings: Standings;
+  meta: ApiMeta;
 }
 
 export interface LeaguesResponse {
@@ -146,6 +198,7 @@ export interface SearchResponse {
   query: string;
   teams: SearchTeam[];
   leagues: League[];
+  matches?: Fixture[];
   meta: ApiMeta;
 }
 
