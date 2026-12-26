@@ -23,7 +23,6 @@ export default function MatchCard({ fixture, todayKey, showLeague = true }: Prop
       to={`/fixture/${fixture.id}`}
       className={`match-card${isLive ? ' match-card--live' : ''}`}
       aria-label={`${fixture.home.name} ضد ${fixture.away.name} — ${fixture.status.labelAr}`}
-      state={undefined}
     >
       {showLeague && (
         <div className="match-card__top">
