@@ -1,6 +1,6 @@
 import { AppError } from './errors.js';
 import { createCache } from './cache.js';
-import { baghdadDateKey, baghdadNow, isDateKey, TIMEZONE } from './baghdad.js';
+import { addDaysKey, baghdadDateKey, baghdadNow, isDateKey, TIMEZONE } from './baghdad.js';
 import { LEAGUE_CATALOG, resolveCatalog } from './catalog.js';
 import {
   fixtureFromEvent,
@@ -32,11 +32,87 @@ const TTL = {
   detailsLive: 45_000,
   detailsOther: 10 * 60_000,
   catalog: 12 * 60 * 60_000,
+  catalogPartial: 10 * 60_000,
   search: 10 * 60_000,
   teamFixtures: 5 * 60_000,
+  seasonFixtures: 2 * 60_000,
+  nextLeague: 5 * 60_000,
+  standings: 60 * 60_000,
 };
 
-export function createRepository({ upstream, cache = createCache(), now = () => new Date() }) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Current European-style season label for a Baghdad date key (fallback only). */
+export function seasonForDate(dateKey) {
+  const [year, month] = String(dateKey).split('-').map(Number);
+  if (!year || !month) return null;
+  return month >= 7 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
+}
+
+export function previousSeason(season) {
+  const match = /^(\d{4})-(\d{4})$/.exec(String(season || ''));
+  return match ? `${Number(match[1]) - 1}-${Number(match[2]) - 1}` : null;
+}
+
+function emptySections() {
+  return { live: [], today: [], tomorrow: [], upcoming: [], finished: [], postponed: [] };
+}
+
+function uniqueById(fixtures) {
+  const seen = new Set();
+  return fixtures.filter((fixture) => {
+    if (!fixture || !fixture.id || seen.has(fixture.id)) return false;
+    seen.add(fixture.id);
+    return true;
+  });
+}
+
+function normalizeStandingRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  const team = row.strTeam ? String(row.strTeam).trim() : '';
+  const rank = Number.parseInt(row.intRank, 10);
+  if (!team || !Number.isFinite(rank)) return null;
+  const num = (value) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  return {
+    rank,
+    teamId: row.idTeam ? String(row.idTeam) : null,
+    team,
+    badge: row.strTeamBadge || row.strBadge || null,
+    played: num(row.intPlayed),
+    win: num(row.intWin),
+    draw: num(row.intDraw),
+    loss: num(row.intLoss),
+    goalsFor: num(row.intGoalsFor),
+    goalsAgainst: num(row.intGoalsAgainst),
+    goalDifference: num(row.intGoalDifference),
+    points: num(row.intPoints),
+    form: row.strForm || null,
+    group: row.strGroup || null,
+  };
+}
+
+function groupStandings(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const name = row.group || '';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(row);
+  }
+  return [...groups.entries()].map(([name, list]) => ({
+    name: name || null,
+    rows: list.sort((a, b) => a.rank - b.rank),
+  }));
+}
+
+export function createRepository({
+  upstream,
+  cache = createCache(),
+  now = () => new Date(),
+  enrichDelayMs = 220,
+}) {
   function assertConfigured() {
     if (!upstream.configured) {
       throw new AppError(
@@ -98,7 +174,7 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
         .filter((row) => !row.strSport || String(row.strSport).toLowerCase() === 'soccer')
         .map(fixtureFromEvent)
         .filter(Boolean)
-        .filter((fixture) => !normalizedLeagueId || fixture.league.id === normalizedLeagueId)
+        .filter((fixture) => !normalizedLeagueId || !fixture.league.id || fixture.league.id === normalizedLeagueId)
         .sort(sortFixtures);
     };
 
@@ -107,7 +183,7 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
       date,
       timezone: TIMEZONE,
       isToday: date === todayKey,
-      fixtures: result.value,
+      fixtures: uniqueById(result.value),
       meta: meta({ cached: result.cached, stale: result.stale }),
     };
   }
@@ -221,47 +297,79 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
     return [...map.values()];
   }
 
+  /**
+   * Enrich the resolved catalog with provider league details (badge, canonical
+   * name, current season). Calls are serialized with a small delay because the
+   * free key is aggressively rate limited; on a rate-limit error the lookup
+   * stops and the remaining entries keep whatever the list endpoint returned.
+   */
+  async function enrichCatalog(candidates) {
+    const byId = new Map(candidates.map((item) => [String(item.id), item]));
+    let partial = false;
+    let calls = 0;
+
+    async function lookup(id) {
+      if (calls > 0 && enrichDelayMs > 0) await sleep(enrichDelayMs);
+      calls += 1;
+      return optional(`lookupleague.php?id=${id}`);
+    }
+
+    for (const entry of LEAGUE_CATALOG) {
+      if (entry.hidden) continue;
+      const resolved = resolveCatalog(candidates).find((item) => item.key === entry.key);
+      const id = resolved?.providerId;
+      if (!id || !/^\d{1,10}$/.test(String(id))) continue;
+      const existing = byId.get(String(id));
+      const needsDetails = !existing || !existing.badge || !existing.season;
+      if (!needsDetails) continue;
+      const res = await lookup(String(id));
+      if (res.error) {
+        if (res.error instanceof AppError && res.error.code === 'RATE_LIMITED') {
+          partial = true;
+          break;
+        }
+        continue;
+      }
+      const league = eventsOf(res.json, ['leagues'])[0];
+      const candidate = normalizeCandidate(league);
+      if (candidate) {
+        byId.set(candidate.id, { ...existing, ...candidate, badge: candidate.badge || existing?.badge || null });
+      }
+    }
+
+    return { candidates: [...byId.values()], partial };
+  }
+
   async function leagues() {
     assertConfigured();
-    const loader = async () => {
-      const lookups = [
-        optional('all_leagues.php'),
-        optional('search_all_leagues.php?c=Iraq&s=Soccer'),
-        optional('search_all_leagues.php?c=Europe&s=Soccer'),
-        optional('search_all_leagues.php?c=World&s=Soccer'),
-      ];
-      const results = await Promise.all(lookups);
-      if (results.every((entry) => entry.error)) throw results[0].error;
-
-      const fromLists = mergeCandidates(
-        eventsOf(results[0].json, ['leagues']),
-        eventsOf(results[1].json, ['countries']),
-        eventsOf(results[2].json, ['countries']),
-        eventsOf(results[3].json, ['countries']),
-      );
-
-      const missing = LEAGUE_CATALOG.filter(
-        (entry) => entry.providerId && !fromLists.some((item) => String(item.id) === String(entry.providerId)),
-      );
-      const extras = await Promise.all(
-        missing.map(async (entry) => {
-          const res = await optional(`lookupleague.php?id=${entry.providerId}`);
-          const league = eventsOf(res.json, ['leagues'])[0];
-          return league ? normalizeCandidate(league) : null;
-        }),
-      );
-
+    const cached = cache.peek('catalog');
+    if (cached && cached.expires > Date.now()) {
       return {
-        leagues: resolveCatalog(mergeCandidates(fromLists, extras.filter(Boolean))),
+        timezone: TIMEZONE,
+        leagues: cached.value.leagues,
+        meta: meta({ cached: true, stale: false }),
       };
-    };
+    }
 
-    const result = await cache.get('catalog', TTL.catalog, loader);
-    return {
-      timezone: TIMEZONE,
-      leagues: result.value.leagues,
-      meta: meta({ cached: result.cached, stale: result.stale }),
-    };
+    try {
+      const res = await optional('all_leagues.php');
+      if (res.error) throw res.error;
+      const fromList = mergeCandidates(eventsOf(res.json, ['leagues']));
+      const enriched = await enrichCatalog(fromList);
+      const value = { leagues: resolveCatalog(enriched.candidates) };
+      cache.set('catalog', value, enriched.partial ? TTL.catalogPartial : TTL.catalog);
+      return { timezone: TIMEZONE, leagues: value.leagues, meta: meta({ cached: false, stale: false }) };
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'NOT_CONFIGURED') throw error;
+      if (cached) {
+        return {
+          timezone: TIMEZONE,
+          leagues: cached.value.leagues,
+          meta: meta({ cached: true, stale: true }),
+        };
+      }
+      throw error;
+    }
   }
 
   async function leagueByKey(key) {
@@ -271,6 +379,198 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
       throw new AppError('NOT_FOUND', 'البطولة المطلوبة غير موجودة في القائمة.', 404);
     }
     return { league, meta: result.meta };
+  }
+
+  async function seasonEvents(leagueId, season) {
+    const loader = async () => {
+      const res = await optional(`eventsseason.php?id=${leagueId}&s=${encodeURIComponent(season)}`);
+      if (res.error) throw res.error;
+      return uniqueById(
+        eventsOf(res.json, ['events'])
+          .map(fixtureFromEvent)
+          .filter(Boolean)
+          .filter((fixture) => !fixture.league.id || fixture.league.id === leagueId)
+          .sort(sortFixtures),
+      );
+    };
+    const result = await cache.get(`season:${leagueId}:${season}`, TTL.seasonFixtures, loader);
+    return { list: result.value, cached: result.cached, stale: result.stale };
+  }
+
+  async function nextLeagueEvents(leagueId) {
+    const loader = async () => {
+      const res = await optional(`eventsnextleague.php?id=${leagueId}`);
+      if (res.error) throw res.error;
+      return uniqueById(
+        eventsOf(res.json, ['events'])
+          .map(fixtureFromEvent)
+          .filter(Boolean)
+          .filter((fixture) => !fixture.league.id || fixture.league.id === leagueId)
+          .sort(sortFixtures),
+      );
+    };
+    const result = await cache.get(`next-league:${leagueId}`, TTL.nextLeague, loader);
+    return { list: result.value, cached: result.cached, stale: result.stale };
+  }
+
+  async function loadStandings(leagueId, season) {
+    const loader = async () => {
+      const res = await optional(`lookuptable.php?l=${leagueId}&s=${encodeURIComponent(season)}`);
+      if (res.error) throw res.error;
+      return eventsOf(res.json, ['table']).map(normalizeStandingRow).filter(Boolean);
+    };
+    const result = await cache.get(`standings:${leagueId}:${season}`, TTL.standings, loader);
+    return result.value;
+  }
+
+  async function leagueStandings(leagueId, season) {
+    try {
+      let usedSeason = season;
+      let rows = usedSeason ? await loadStandings(leagueId, usedSeason) : [];
+      if (!rows.length) {
+        const prev = previousSeason(usedSeason);
+        if (prev) {
+          rows = await loadStandings(leagueId, prev);
+          if (rows.length) usedSeason = prev;
+        }
+      }
+      if (!rows.length) {
+        return {
+          available: false,
+          season: usedSeason,
+          groups: [],
+          note: 'جدول الترتيب غير متوفر لهذه البطولة أو الموسم من المزوّد.',
+        };
+      }
+      const groups = groupStandings(rows);
+      return {
+        available: true,
+        season: usedSeason,
+        groups,
+        note: groups.length > 1 || groups.some((group) => group.name)
+          ? 'الترتيب مقسّم حسب المجموعات كما يعيده المزوّد.'
+          : null,
+      };
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'NOT_CONFIGURED') throw error;
+      const rateLimited = error instanceof AppError && error.code === 'RATE_LIMITED';
+      return {
+        available: false,
+        season,
+        groups: [],
+        note: rateLimited
+          ? 'تعذّر جلب الترتيب الآن بسبب حد الطلبات لدى المزوّد؛ أعد المحاولة بعد قليل.'
+          : 'تعذّر جلب جدول الترتيب من المزوّد حالياً.',
+      };
+    }
+  }
+
+  function buildSections({ todayKey, lists }) {
+    const tomorrowKey = addDaysKey(todayKey, 1);
+    const all = uniqueById(lists.flat()).sort(sortFixtures);
+    const sections = emptySections();
+    for (const fixture of all) {
+      const state = fixture.status.state;
+      if (isLiveState(state)) {
+        sections.live.push(fixture);
+        continue;
+      }
+      if (state === 'finished') {
+        sections.finished.push(fixture);
+        continue;
+      }
+      if (state === 'postponed' || state === 'cancelled' || state === 'unknown') {
+        sections.postponed.push(fixture);
+        continue;
+      }
+      const dayKey = fixture.kickoff ? baghdadDateKey(new Date(fixture.kickoff)) : null;
+      if (dayKey === todayKey) sections.today.push(fixture);
+      else if (dayKey === tomorrowKey) sections.tomorrow.push(fixture);
+      else if (dayKey && dayKey > tomorrowKey) sections.upcoming.push(fixture);
+      else if (dayKey && dayKey < todayKey) sections.upcoming.unshift(fixture);
+      else sections.postponed.push(fixture);
+    }
+    sections.finished.sort((a, b) => String(b.kickoff || '').localeCompare(String(a.kickoff || '')));
+    sections.finished = sections.finished.slice(0, 20);
+    sections.upcoming = sections.upcoming.slice(0, 20);
+    sections.postponed = sections.postponed.slice(0, 20);
+    return { sections, total: all.length };
+  }
+
+  async function leagueOverview(key) {
+    assertConfigured();
+    const { league, meta: catalogMeta } = await leagueByKey(key);
+    const todayKey = baghdadDateKey(now());
+    const tomorrowKey = addDaysKey(todayKey, 1);
+    const season = league.season || seasonForDate(todayKey);
+    const base = {
+      league,
+      todayKey,
+      tomorrowKey,
+      timezone: TIMEZONE,
+      season: league.season || null,
+    };
+
+    if (!league.available || !league.providerId) {
+      return {
+        ...base,
+        available: false,
+        sections: emptySections(),
+        total: 0,
+        standings: {
+          available: false,
+          season: null,
+          groups: [],
+          note: 'هذه البطولة غير متوفرة لدى مزوّد البيانات حالياً، لذا لا توجد مباريات حقيقية لعرضها.',
+        },
+        meta: meta({ cached: catalogMeta.cached, stale: catalogMeta.stale, available: false }),
+      };
+    }
+
+    const leagueId = league.providerId;
+    let anyError = null;
+    let anyStale = false;
+    const dayPromise = fixturesByDate(todayKey, { leagueId }).catch((error) => {
+      if (error instanceof AppError && error.code === 'NOT_CONFIGURED') throw error;
+      anyError = anyError || error;
+      return { fixtures: [], meta: { stale: false } };
+    });
+    const nextPromise = nextLeagueEvents(leagueId).catch((error) => {
+      if (error instanceof AppError && error.code === 'NOT_CONFIGURED') throw error;
+      anyError = anyError || error;
+      return { list: [], stale: false };
+    });
+    const seasonPromise = season
+      ? seasonEvents(leagueId, season).catch((error) => {
+          if (error instanceof AppError && error.code === 'NOT_CONFIGURED') throw error;
+          anyError = anyError || error;
+          return { list: [], stale: false };
+        })
+      : Promise.resolve({ list: [], stale: false });
+
+    const [dayList, nextList, seasonList] = await Promise.all([dayPromise, nextPromise, seasonPromise]);
+    if (dayList.meta?.stale || nextList.stale || seasonList.stale) anyStale = true;
+
+    const { sections, total } = buildSections({
+      todayKey,
+      lists: [dayList.fixtures, nextList.list, seasonList.list],
+    });
+
+    const standings = await leagueStandings(leagueId, season);
+    if (!total && anyError) throw anyError;
+
+    return {
+      ...base,
+      available: true,
+      sections,
+      total,
+      standings,
+      meta: meta({
+        cached: Boolean(dayList.meta?.cached),
+        stale: anyStale,
+        available: true,
+      }),
+    };
   }
 
   async function search(rawQuery) {
@@ -303,16 +603,39 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
 
       const needle = query.toLowerCase();
       const leaguesMatched = (catalogRes.leagues || [])
-        .filter((league) =>
-          [league.nameAr, league.nameEn, league.countryAr].some((value) => value && value.toLowerCase().includes(needle)),
+        .filter(
+          (league) =>
+            !league.hidden &&
+            [league.nameAr, league.nameEn, league.countryAr].some(
+              (value) => value && value.toLowerCase().includes(needle),
+            ),
         )
         .slice(0, 10);
 
-      return { query: query.slice(0, 60), teams, leagues: leaguesMatched };
+      const todayKey = baghdadDateKey(now());
+      const [todayRes, liveRes] = await Promise.all([
+        fixturesByDate(todayKey).catch(() => ({ fixtures: [] })),
+        liveFixtures().catch(() => ({ fixtures: [] })),
+      ]);
+      const matches = uniqueById([...liveRes.fixtures, ...todayRes.fixtures])
+        .filter((fixture) =>
+          [fixture.home.name, fixture.away.name, fixture.league.name]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(needle)),
+        )
+        .slice(0, 10);
+
+      return { query: query.slice(0, 60), teams, leagues: leaguesMatched, matches };
     };
 
     const result = await cache.get(`search:${safeQuery}`, TTL.search, loader);
-    return { ...result.value, meta: meta({ cached: result.cached, stale: result.stale }) };
+    return {
+      query: result.value.query,
+      teams: result.value.teams,
+      leagues: result.value.leagues,
+      matches: result.value.matches || [],
+      meta: meta({ cached: result.cached, stale: result.stale }),
+    };
   }
 
   async function teamFixtures(teamId) {
@@ -329,20 +652,16 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
       ]);
       if (lastRes.error && nextRes.error) throw lastRes.error;
       const rows = [...eventsOf(lastRes.json, ['results']), ...eventsOf(nextRes.json, ['events'])];
-      const seen = new Set();
-      return rows
-        .map(fixtureFromEvent)
-        .filter(Boolean)
-        .filter((fixture) => {
-          if (seen.has(fixture.id)) return false;
-          seen.add(fixture.id);
-          return true;
-        })
-        .sort(sortFixtures);
+      return uniqueById(rows.map(fixtureFromEvent).filter(Boolean).sort(sortFixtures));
     };
 
     const result = await cache.get(`team:${id}`, TTL.teamFixtures, loader);
-    return { teamId: id, timezone: TIMEZONE, fixtures: result.value, meta: meta({ cached: result.cached, stale: result.stale }) };
+    return {
+      teamId: id,
+      timezone: TIMEZONE,
+      fixtures: result.value,
+      meta: meta({ cached: result.cached, stale: result.stale }),
+    };
   }
 
   function config() {
@@ -353,13 +672,15 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
         docsUrl: PROVIDER_INFO.docsUrl,
         configured: upstream.configured,
         keySource: upstream.configured ? upstream.keySource : 'none',
-        mode: upstream.keySource === 'env' || upstream.keySource === 'option' ? 'custom-key' : 'public-free-key',
+        mode:
+          upstream.keySource === 'env' || upstream.keySource === 'option' ? 'custom-key' : 'public-free-key',
       },
       timezone: TIMEZONE,
       now: baghdadNow(now()),
       features: {
         liveScores: true,
         minute: true,
+        standings: 'when-provider-returns',
         events: 'when-provider-returns',
         lineups: 'when-provider-returns',
         statistics: 'when-provider-returns',
@@ -368,5 +689,15 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
     };
   }
 
-  return { config, fixturesByDate, liveFixtures, fixtureDetails, leagues, leagueByKey, search, teamFixtures };
+  return {
+    config,
+    fixturesByDate,
+    liveFixtures,
+    fixtureDetails,
+    leagues,
+    leagueByKey,
+    leagueOverview,
+    search,
+    teamFixtures,
+  };
 }
