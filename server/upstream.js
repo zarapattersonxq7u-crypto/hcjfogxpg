@@ -1,0 +1,87 @@
+import { AppError } from './errors.js';
+
+export const DEFAULT_BASE_URL = 'https://www.thesportsdb.com/api/v1/json';
+// TheSportsDB publishes a free test key ("123") for its v1 API. It can be
+// overridden with THESPORTSDB_KEY; set THESPORTSDB_KEY="" to run unconfigured.
+export const FREE_TEST_KEY = '123';
+
+const NOT_CONFIGURED_MESSAGE =
+  'مصدر بيانات المباريات غير مربوط بعد. أضف مفتاح المزوّد THESPORTSDB_KEY في إعدادات البيئة ليبدأ عرض المباريات الحقيقية.';
+
+export function createUpstream(options = {}) {
+  const envKey = Object.prototype.hasOwnProperty.call(process.env, 'THESPORTSDB_KEY')
+    ? process.env.THESPORTSDB_KEY
+    : undefined;
+  const key = options.key ?? (envKey !== undefined ? envKey : FREE_TEST_KEY);
+  const baseUrl = options.baseUrl || process.env.THESPORTSDB_BASE_URL || DEFAULT_BASE_URL;
+  const timeoutMs = Number(options.timeoutMs || process.env.UPSTREAM_TIMEOUT_MS || 9000);
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const trimmedKey = typeof key === 'string' ? key.trim() : '';
+  const configured = trimmedKey.length > 0;
+
+  async function request(path) {
+    if (!configured) {
+      throw new AppError('NOT_CONFIGURED', NOT_CONFIGURED_MESSAGE, 503);
+    }
+    const url = `${baseUrl.replace(/\/+$/, '')}/${encodeURIComponent(trimmedKey)}/${path}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        signal: controller.signal,
+        headers: { accept: 'application/json', 'user-agent': 'TVSPORTS/1.0 (+sports scores app)' },
+      });
+    } catch (error) {
+      if (error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+        throw new AppError('UPSTREAM_TIMEOUT', 'انتهت مهلة الاتصال بمزوّد البيانات. حاول مرة أخرى بعد قليل.', 504);
+      }
+      throw new AppError('UPSTREAM_UNREACHABLE', 'تعذّر الوصول إلى مزوّد البيانات. تحقق من اتصال الشبكة ثم أعد المحاولة.', 502);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    let text = '';
+    try {
+      text = await response.text();
+    } catch {
+      text = '';
+    }
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+    }
+
+    if (response.status === 429) {
+      throw new AppError(
+        'RATE_LIMITED',
+        'تم تجاوز حد الطلبات المسموح به لدى مزوّد البيانات. نعرض بيانات محفوظة إن توفرت، ويمكن إعادة المحاولة بعد دقيقة.',
+        429,
+      );
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new AppError(
+        'PROVIDER_REJECTED',
+        'رفض مزوّد البيانات الطلب. تأكد من صلاحية مفتاح THESPORTSDB_KEY في إعدادات البيئة.',
+        502,
+      );
+    }
+    if (!response.ok || json === null) {
+      throw new AppError('UPSTREAM_ERROR', 'أعاد مزوّد البيانات استجابة غير متوقعة. حاول مرة أخرى بعد قليل.', 502, {
+        upstreamStatus: response.status,
+      });
+    }
+    return json;
+  }
+
+  return {
+    configured,
+    keySource: envKey !== undefined ? 'env' : 'public-free',
+    providerId: 'thesportsdb',
+    request,
+  };
+}
