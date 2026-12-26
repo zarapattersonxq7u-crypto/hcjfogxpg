@@ -1,51 +1,36 @@
 import { useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { useApi } from '../lib/hooks';
+import { useApi, useDebounced } from '../lib/hooks';
 import { baghdadToday, formatDateLong, relativeDayLabel } from '../lib/time';
-import type { Fixture } from '../types';
+import { filterFixtures, type StatusFilter } from '../lib/fixtures';
 import DateStrip from '../components/DateStrip';
-import MatchList from '../components/MatchList';
-import { EmptyState, ErrorState, SectionHeader, SkeletonList } from '../components/States';
-import { SourceFootnote, isLiveState } from './HomePage';
+import FixtureSections from '../components/FixtureSections';
+import RefreshBar from '../components/RefreshBar';
+import { EmptyState, ErrorState, SkeletonList, StaleNotice } from '../components/States';
+import { SourceFootnote } from './HomePage';
 
-type Filter = 'all' | 'live' | 'scheduled' | 'finished' | 'other';
-
-const FILTERS: { key: Filter; label: string }[] = [
+const FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'الكل' },
   { key: 'live', label: 'مباشر' },
   { key: 'scheduled', label: 'لم تبدأ' },
   { key: 'finished', label: 'انتهت' },
-  { key: 'other', label: 'مؤجلة' },
+  { key: 'postponed', label: 'مؤجلة/ملغاة' },
 ];
-
-function matchesFilter(fixture: Fixture, filter: Filter): boolean {
-  const state = fixture.status.state;
-  if (filter === 'all') return true;
-  if (filter === 'live') return isLiveState(state);
-  if (filter === 'scheduled') return state === 'scheduled';
-  if (filter === 'finished') return state === 'finished';
-  return state === 'postponed' || state === 'cancelled' || state === 'unknown';
-}
 
 export default function MatchesPage() {
   const todayKey = useMemo(() => baghdadToday(), []);
   const [date, setDate] = useState(todayKey);
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<StatusFilter>('all');
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebounced(query, 250);
 
   const day = useApi(() => api.fixtures(date), [date], { refreshMs: date === todayKey ? 30000 : undefined });
   const all = day.data?.fixtures ?? [];
-  const fixtures = useMemo(() => all.filter((fixture) => matchesFilter(fixture, filter)), [all, filter]);
+  const fixtures = useMemo(
+    () => filterFixtures(all, { query: debouncedQuery, status: filter }),
+    [all, debouncedQuery, filter],
+  );
   const isLoading = day.loading && !day.data;
-
-  const counts = useMemo(() => {
-    const result: Record<Filter, number> = { all: all.length, live: 0, scheduled: 0, finished: 0, other: 0 };
-    for (const fixture of all) {
-      for (const key of ['live', 'scheduled', 'finished', 'other'] as Filter[]) {
-        if (matchesFilter(fixture, key)) result[key] += 1;
-      }
-    }
-    return result;
-  }, [all]);
 
   return (
     <div className="page">
@@ -56,17 +41,29 @@ export default function MatchesPage() {
             {relativeDayLabel(date, todayKey)} · {formatDateLong(date)} · بتوقيت بغداد
           </p>
         </div>
-        <button
-          type="button"
-          className="icon-btn icon-btn--square"
-          aria-label="تحديث البيانات"
-          onClick={day.reload}
-        >
-          <span aria-hidden="true" className="refresh-glyph">⟳</span>
-        </button>
       </header>
 
+      <RefreshBar
+        onRefresh={day.reload}
+        loading={day.loading}
+        lastUpdatedAt={day.data?.meta.fetchedAt}
+        stale={day.data?.meta.stale}
+        cached={day.data?.meta.cached}
+      />
+      <StaleNotice stale={day.data?.meta.stale} />
+
       <DateStrip date={date} todayKey={todayKey} onChange={setDate} />
+
+      <label className="search-field">
+        <input
+          type="search"
+          className="input"
+          placeholder="ابحث عن فريق أو دوري أو مباراة…"
+          value={query}
+          aria-label="البحث في المباريات"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
 
       <div className="chips chips--filters" role="tablist" aria-label="تصفية حسب الحالة">
         {FILTERS.map((item) => (
@@ -79,25 +76,27 @@ export default function MatchesPage() {
             onClick={() => setFilter(item.key)}
           >
             {item.label}
-            <span className="chip__count">{counts[item.key]}</span>
           </button>
         ))}
       </div>
 
       {day.error && !day.data ? (
         <ErrorState error={day.error} onRetry={day.reload} />
+      ) : day.error && day.data ? (
+        <ErrorState error={day.error} onRetry={day.reload} compact />
       ) : isLoading ? (
         <SkeletonList count={6} />
       ) : fixtures.length === 0 ? (
         <EmptyState
-          title={filter === 'all' ? 'لا توجد مباريات في هذا التاريخ' : 'لا توجد مباريات مطابقة لهذه الحالة'}
-          hint="اختر تاريخاً آخر أو غيّر التصفية لعرض المزيد."
+          title={
+            debouncedQuery || filter !== 'all'
+              ? 'لا توجد مباريات مطابقة للبحث أو التصفية'
+              : 'لا توجد مباريات في هذا التاريخ'
+          }
+          hint="اختر تاريخاً آخر أو غيّر البحث أو التصفية لعرض المزيد."
         />
       ) : (
-        <section className="block">
-          <SectionHeader title={`${relativeDayLabel(date, todayKey)} — ${fixtures.length} مباراة`} />
-          <MatchList fixtures={fixtures} todayKey={todayKey} />
-        </section>
+        <FixtureSections fixtures={fixtures} todayKey={todayKey} showLeague />
       )}
 
       <SourceFootnote

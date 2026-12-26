@@ -1,11 +1,21 @@
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi } from '../lib/hooks';
 import { useFavorites } from '../lib/favorites';
 import type { League } from '../types';
 import { EmptyState, ErrorState, LoadingBlock } from '../components/States';
+import RefreshBar from '../components/RefreshBar';
 import { IconChevron, IconStar } from '../components/icons';
 import { SourceFootnote } from './HomePage';
+
+const GROUP_ORDER: { key: string; title: string }[] = [
+  { key: 'top', title: 'الدوريات الأوروبية الكبرى' },
+  { key: 'europe', title: 'البطولات الأوروبية' },
+  { key: 'arab', title: 'الدوريات العربية' },
+  { key: 'national', title: 'البطولات الدولية' },
+  { key: 'cups', title: 'بطولات الكؤوس المحلية' },
+];
 
 function LeagueRow({ league }: { league: League }) {
   const favs = useFavorites();
@@ -62,41 +72,105 @@ function LeagueRow({ league }: { league: League }) {
 
 export default function LeaguesPage() {
   const leagues = useApi(api.leagues, []);
-  const list = leagues.data?.leagues ?? [];
+  const [query, setQuery] = useState('');
+  const list = useMemo(
+    () => (leagues.data?.leagues ?? []).filter((league) => !league.hidden),
+    [leagues.data],
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((league) =>
+      [league.nameAr, league.nameEn, league.countryAr, league.key].filter(Boolean).join(' ').toLowerCase().includes(q),
+    );
+  }, [list, query]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, League[]>();
+    for (const league of filtered) {
+      const key = league.group || 'other';
+      const bucket = map.get(key);
+      if (bucket) bucket.push(league);
+      else map.set(key, [league]);
+    }
+    const ordered: { key: string; title: string; leagues: League[] }[] = [];
+    for (const group of GROUP_ORDER) {
+      const items = map.get(group.key);
+      if (items?.length) {
+        ordered.push({ key: group.key, title: group.title, leagues: items });
+        map.delete(group.key);
+      }
+    }
+    for (const [key, items] of map.entries()) {
+      ordered.push({ key, title: 'بطولات أخرى متاحة', leagues: items });
+    }
+    return ordered;
+  }, [filtered]);
+
+  const availableCount = list.filter((league) => league.available).length;
 
   return (
     <div className="page">
       <header className="page-head">
         <div>
           <h1 className="page-title">الدوريات</h1>
-          <p className="page-sub">اختر بطولة لعرض مبارياتها الحقيقية حسب التاريخ المتاح</p>
+          <p className="page-sub">
+            البطولات المتوفرة فعلياً من المزوّد · {availableCount} بطولة متاحة
+          </p>
         </div>
-        <button
-          type="button"
-          className="icon-btn icon-btn--square"
-          aria-label="تحديث قائمة الدوريات"
-          onClick={leagues.reload}
-        >
-          <span aria-hidden="true" className="refresh-glyph">⟳</span>
-        </button>
       </header>
+
+      <RefreshBar
+        onRefresh={leagues.reload}
+        loading={leagues.loading}
+        lastUpdatedAt={leagues.data?.meta.fetchedAt}
+        stale={leagues.data?.meta.stale}
+        cached={leagues.data?.meta.cached}
+      />
+
+      <label className="search-field">
+        <input
+          type="search"
+          className="input"
+          placeholder="ابحث عن بطولة أو بلد…"
+          value={query}
+          aria-label="البحث في الدوريات"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
 
       {leagues.error && !leagues.data ? (
         <ErrorState error={leagues.error} onRetry={leagues.reload} />
       ) : leagues.loading && !leagues.data ? (
         <LoadingBlock label="جارٍ تحميل قائمة الدوريات من المزوّد…" />
-      ) : list.length === 0 ? (
-        <EmptyState title="لا توجد بطولات متاحة" hint="لم يُرجع مزوّد البيانات أي بطولة ضمن القائمة الحالية." />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title={query ? 'لا توجد بطولات مطابقة للبحث' : 'لا توجد بطولات متاحة'}
+          hint={
+            query
+              ? 'جرّب اسماً آخر بالعربية أو الإنجليزية.'
+              : 'لم يُرجع مزوّد البيانات أي بطولة ضمن القائمة الحالية.'
+          }
+        />
       ) : (
         <>
-          {leagues.data?.meta.coverageNote && (
-            <p className="info-note">{leagues.data.meta.coverageNote}</p>
-          )}
-          <ul className="league-list">
-            {list.map((league) => (
-              <LeagueRow key={league.key} league={league} />
-            ))}
-          </ul>
+          {leagues.data?.meta.coverageNote && <p className="info-note">{leagues.data.meta.coverageNote}</p>}
+          {groups.map((group) => (
+            <section key={group.key} className="block" aria-label={group.title}>
+              <header className="section-head">
+                <h2 className="section-head__title">
+                  {group.title}
+                  <span className="section-head__count">{group.leagues.length}</span>
+                </h2>
+              </header>
+              <ul className="league-list">
+                {group.leagues.map((league) => (
+                  <LeagueRow key={league.key} league={league} />
+                ))}
+              </ul>
+            </section>
+          ))}
         </>
       )}
 
