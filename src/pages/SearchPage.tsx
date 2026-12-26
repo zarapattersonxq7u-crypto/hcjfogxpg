@@ -5,21 +5,31 @@ import { useApi, useDebounced } from '../lib/hooks';
 import { useFavorites } from '../lib/favorites';
 import type { SearchTeam } from '../types';
 import TeamBadge from '../components/TeamBadge';
+import MatchList from '../components/MatchList';
+import { baghdadToday } from '../lib/time';
 import { EmptyState, ErrorState, LoadingBlock, SectionHeader } from '../components/States';
 import { IconChevron, IconSearch, IconStar } from '../components/icons';
 
 export default function SearchPage() {
   const [query, setQuery] = useState('');
   const favs = useFavorites();
+  const todayKey = useMemo(() => baghdadToday(), []);
   const debounced = useDebounced(query.trim(), 350);
   const enabled = debounced.length >= 2;
   const results = useApi(() => api.search(debounced), [debounced], { enabled });
 
   const teams = results.data?.teams ?? [];
   const leagues = results.data?.leagues ?? [];
+  const matches = results.data?.matches ?? [];
   const hasQuery = query.trim().length > 0;
   const tooShort = hasQuery && debounced.length < 2;
-  const none = enabled && !results.loading && !results.error && teams.length === 0 && leagues.length === 0;
+  const none =
+    enabled &&
+    !results.loading &&
+    !results.error &&
+    teams.length === 0 &&
+    leagues.length === 0 &&
+    matches.length === 0;
 
   const favorites = useMemo(() => {
     const map = new Map<string, SearchTeam>();
@@ -175,6 +185,13 @@ export default function SearchPage() {
               );
             })}
           </ul>
+        </section>
+      )}
+
+      {enabled && results.data && matches.length > 0 && (
+        <section className="block" aria-label="نتائج المباريات">
+          <SectionHeader title="المباريات" count={matches.length} />
+          <MatchList fixtures={matches} todayKey={todayKey} />
         </section>
       )}
 
