@@ -30,7 +30,24 @@ export function groupByLeague(fixtures: Fixture[]): Group[] {
   return [...map.values()];
 }
 
-export default function MatchList({ fixtures, todayKey }: { fixtures: Fixture[]; todayKey: string }) {
+export default function MatchList({
+  fixtures,
+  todayKey,
+  showLeague = true,
+}: {
+  fixtures: Fixture[];
+  todayKey: string;
+  showLeague?: boolean;
+}) {
+  if (!showLeague) {
+    return (
+      <div className="match-list">
+        {fixtures.map((fixture) => (
+          <MatchCard key={fixture.id} fixture={fixture} todayKey={todayKey} showLeague={false} />
+        ))}
+      </div>
+    );
+  }
   const groups = groupByLeague(fixtures);
   return (
     <div className="match-groups">

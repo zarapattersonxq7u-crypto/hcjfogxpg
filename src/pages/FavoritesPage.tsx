@@ -146,11 +146,6 @@ export default function FavoritesPage() {
                   {other.length > 0 && <MatchList fixtures={other.slice(0, 6)} todayKey={todayKey} />}
                 </>
               )}
-              <SourceFootnote
-                providerName={teamFixtures.data?.meta.provider.name}
-                fetchedAt={teamFixtures.data?.meta.fetchedAt}
-                stale={teamFixtures.data?.meta.stale}
-              />
             </section>
           )}
 

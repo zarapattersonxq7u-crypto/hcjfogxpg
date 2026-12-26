@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApi } from '../lib/hooks';
 import { useFavorites } from '../lib/favorites';
-import { formatBaghdadDateTime, formatBaghdadTime, formatDateLong } from '../lib/time';
+import { formatBaghdadDateTime, formatDateLong } from '../lib/time';
 import type { FixtureEvent, LineupPlayer, StatRow } from '../types';
 import StatusBadge from '../components/StatusBadge';
 import TeamBadge from '../components/TeamBadge';
