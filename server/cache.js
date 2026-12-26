@@ -37,6 +37,14 @@ export function createCache() {
         inflight.delete(key);
       }
     },
+    peek(key) {
+      const record = store.get(key);
+      if (!record) return null;
+      return { value: record.value, expires: record.expires };
+    },
+    set(key, value, ttlMs) {
+      store.set(key, { value, expires: Date.now() + ttlMs });
+    },
     clear() {
       store.clear();
     },
