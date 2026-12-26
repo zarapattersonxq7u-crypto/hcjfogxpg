@@ -68,7 +68,13 @@ export function parseProgress(progress) {
 }
 
 export function toScore(value) {
-  if (value === null || value === undefined || value === '') return null;
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }

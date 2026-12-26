@@ -12,7 +12,9 @@ export function createUpstream(options = {}) {
   const envKey = Object.prototype.hasOwnProperty.call(process.env, 'THESPORTSDB_KEY')
     ? process.env.THESPORTSDB_KEY
     : undefined;
-  const key = options.key ?? (envKey !== undefined ? envKey : FREE_TEST_KEY);
+  const hasOptionKey = Object.prototype.hasOwnProperty.call(options, 'key');
+  const key = hasOptionKey ? options.key : envKey !== undefined ? envKey : FREE_TEST_KEY;
+  const keySource = hasOptionKey ? 'option' : envKey !== undefined ? 'env' : 'public-free';
   const baseUrl = options.baseUrl || process.env.THESPORTSDB_BASE_URL || DEFAULT_BASE_URL;
   const timeoutMs = Number(options.timeoutMs || process.env.UPSTREAM_TIMEOUT_MS || 9000);
   const fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -80,7 +82,7 @@ export function createUpstream(options = {}) {
 
   return {
     configured,
-    keySource: envKey !== undefined ? 'env' : 'public-free',
+    keySource,
     providerId: 'thesportsdb',
     request,
   };

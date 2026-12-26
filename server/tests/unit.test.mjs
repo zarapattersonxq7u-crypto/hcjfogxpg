@@ -185,7 +185,7 @@ test('cache serves fresh values, dedupes concurrent loads and falls back to stal
   assert.equal(fresh.cached, true);
   assert.equal(calls, 1);
 
-  cache.set('k', { value: 'old' }, -1);
+  cache.set('k', 'old', -1);
   fail = true;
   const stale = await cache.get('k', 50, loader);
   assert.equal(stale.value, 'old');
@@ -257,7 +257,7 @@ test('repository live feed only reports provider live/halftime matches', async (
 test('fixture details expose unavailability instead of fabricated events', async () => {
   const repo = createRepository({
     upstream: fakeUpstream((path) => {
-      if (path.startsWith('lookupevent.php')) {
+      if (path === 'lookupevent.php?id=99') {
         return {
           events: [
             {

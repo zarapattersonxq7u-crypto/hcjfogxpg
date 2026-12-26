@@ -92,7 +92,7 @@ function fakeProvider() {
         ],
       });
     }
-    if (pathname.startsWith('lookupevent.php')) {
+    if (pathname === 'lookupevent.php?id=99') {
       return jsonResponse({
         events: [
           {
@@ -152,6 +152,9 @@ function fakeProvider() {
         ],
       });
     }
+    if (pathname.startsWith('lookupevent.php')) {
+      return jsonResponse({ events: null });
+    }
     return jsonResponse({});
   };
 }
@@ -191,7 +194,8 @@ test('API serves real provider data and never leaks the secret API key', async (
     const config = JSON.parse(configText);
     assert.equal(config.provider.id, 'thesportsdb');
     assert.equal(config.provider.configured, true);
-    assert.equal(config.provider.keySource, 'env');
+    assert.equal(config.provider.keySource, 'option');
+    assert.equal(config.provider.mode, 'custom-key');
     assert.equal(config.timezone, 'Asia/Baghdad');
     assert.equal(config.now.date, '2026-12-26');
     assert.equal(config.now.time, '12:00');

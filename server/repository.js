@@ -351,7 +351,7 @@ export function createRepository({ upstream, cache = createCache(), now = () => 
         docsUrl: PROVIDER_INFO.docsUrl,
         configured: upstream.configured,
         keySource: upstream.configured ? upstream.keySource : 'none',
-        mode: upstream.keySource === 'env' ? 'custom-key' : 'public-free-key',
+        mode: upstream.keySource === 'env' || upstream.keySource === 'option' ? 'custom-key' : 'public-free-key',
       },
       timezone: TIMEZONE,
       now: baghdadNow(now()),
