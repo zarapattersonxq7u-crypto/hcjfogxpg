@@ -2011,3 +2011,237 @@ code {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ---- v3: refresh bar, league standings, sectioned fixtures ---- */
+.refresh-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1b1b22, #14141a);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #cfcfd8;
+  font-size: 0.85rem;
+}
+
+.refresh-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.refresh-bar__time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.refresh-bar__time--stale {
+  color: #ffb020;
+}
+
+.refresh-bar__sub {
+  color: #8f8f9c;
+  font-size: 0.78rem;
+}
+
+.btn--sm {
+  padding: 8px 14px;
+  font-size: 0.85rem;
+  border-radius: 12px;
+}
+
+.btn--ghost {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.btn--ghost:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.btn[disabled] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+.search-field {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #15151b;
+  color: #ffffff;
+  font-size: 1rem;
+}
+
+.input::placeholder {
+  color: #7d7d8a;
+}
+
+.input:focus {
+  outline: none;
+  border-color: #e8202a;
+  box-shadow: 0 0 0 3px rgba(232, 32, 42, 0.22);
+}
+
+.league-item__main--static {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.league-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  margin-bottom: 14px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(232, 32, 42, 0.22), rgba(20, 20, 26, 0.9) 55%);
+  border: 1px solid rgba(232, 32, 42, 0.3);
+}
+
+.league-hero__badge {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: #ffffff;
+  overflow: hidden;
+  color: #e8202a;
+  font-weight: 900;
+  font-size: 1.5rem;
+}
+
+.league-hero__badge img {
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+}
+
+.league-hero__name {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #ffffff;
+  margin: 0;
+}
+
+.league-hero__sub {
+  margin: 3px 0 0;
+  color: #c9c9d4;
+  font-size: 0.85rem;
+}
+
+.standings-wrap {
+  display: grid;
+  gap: 14px;
+}
+
+.standings-title {
+  font-size: 0.9rem;
+  color: #c9c9d4;
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+
+.standings-scroll {
+  overflow-x: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #15151b;
+  -webkit-overflow-scrolling: touch;
+}
+
+.standings {
+  width: 100%;
+  min-width: 460px;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  color: #e8e8ef;
+}
+
+.standings th {
+  text-align: center;
+  padding: 10px 8px;
+  color: #8f8f9c;
+  font-weight: 600;
+  font-size: 0.75rem;
+  background: #1b1b22;
+  white-space: nowrap;
+}
+
+.standings th:nth-child(2) {
+  text-align: start;
+}
+
+.standings td {
+  padding: 9px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.standings td.standings__team {
+  text-align: start;
+  white-space: normal;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 150px;
+}
+
+.standings__badge {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: none;
+}
+
+.standings__rank {
+  color: #8f8f9c;
+  font-weight: 700;
+  width: 28px;
+}
+
+.standings__points {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.standings tbody tr:nth-child(-n + 4) .standings__rank {
+  color: #ffb020;
+}
+
+.date-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+@media (min-width: 720px) {
+  .date-filter {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
