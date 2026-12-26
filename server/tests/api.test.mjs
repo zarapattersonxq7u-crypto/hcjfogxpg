@@ -248,21 +248,51 @@ test('live, fixture details, leagues, search and team fixtures endpoints respond
     assert.equal(details.statisticsAvailable, false);
 
     const leagues = await (await fetch(`${base}/api/leagues`)).json();
-    assert.equal(leagues.leagues.length, 9);
+    assert.equal(leagues.leagues.length, 24);
+    assert.deepEqual(
+      leagues.leagues.map((l) => l.key),
+      [
+        'premier-league', 'la-liga', 'serie-a', 'bundesliga', 'ligue-1',
+        'champions-league', 'europa-league', 'conference-league',
+        'saudi-pro-league', 'iraqi-league',
+        'world-cup', 'asian-cup', 'euro', 'copa-america', 'afcon',
+        'english-fa-cup', 'english-league-cup', 'copa-del-rey', 'coppa-italia',
+        'dfb-pokal', 'coupe-de-france', 'saudi-king-cup', 'iraq-fa-cup',
+        'international',
+      ],
+    );
     const epl = leagues.leagues.find((l) => l.key === 'premier-league');
     assert.equal(epl.nameAr, 'الدوري الإنجليزي الممتاز');
     assert.equal(epl.available, true);
     assert.equal(epl.nameEn, 'English Premier League');
+    assert.equal(epl.group, 'top');
+    assert.equal(epl.badge, 'https://example.test/leagues.png');
+    assert.ok(epl.season, 'league season resolved');
     const champions = leagues.leagues.find((l) => l.key === 'champions-league');
     assert.equal(champions.available, false, 'not advertised unless the provider returned it');
+    assert.equal(champions.group, 'europe');
+    const iraqi = leagues.leagues.find((l) => l.key === 'iraqi-league');
+    assert.equal(iraqi.nameAr, 'الدوري العراقي الممتاز');
+    assert.equal(iraqi.group, 'arab');
 
     const league = await (await fetch(`${base}/api/leagues/premier-league`)).json();
     assert.equal(league.league.key, 'premier-league');
+
+    const overviewRes = await fetch(`${base}/api/leagues/premier-league/overview`);
+    assert.equal(overviewRes.status, 200);
+    const overview = await overviewRes.json();
+    assert.equal(overview.league.key, 'premier-league');
+    assert.ok(overview.season, 'overview carries the league season');
+    assert.ok(overview.sections && typeof overview.sections === 'object');
+    assert.equal(typeof overview.total, 'number');
+    assert.ok(overview.standings && Array.isArray(overview.standings.groups));
+    assert.ok(overview.meta.provider.name);
 
     const search = await (await fetch(`${base}/api/search?q=Arsenal`)).json();
     assert.equal(search.teams.length, 1);
     assert.equal(search.teams[0].name, 'Arsenal');
     assert.equal(search.teams[0].id, '133604');
+    assert.ok(Array.isArray(search.matches), 'search exposes matching fixtures');
 
     const team = await (await fetch(`${base}/api/team-fixtures?id=133604`)).json();
     assert.deepEqual(team.fixtures.map((f) => f.id), ['555']);
@@ -279,6 +309,7 @@ test('validation and error responses are JSON with Arabic messages and no stack 
       ['/api/fixture/abc', 400, 'INVALID_ID'],
       ['/api/fixture/404404', 404, 'NOT_FOUND'],
       ['/api/leagues/does-not-exist', 404, 'NOT_FOUND'],
+      ['/api/leagues/does-not-exist/overview', 404, 'NOT_FOUND'],
       ['/api/search?q=a', 400, 'INVALID_QUERY'],
       ['/api/team-fixtures?id=xyz', 400, 'INVALID_TEAM'],
       ['/api/does-not-exist', 404, 'NOT_FOUND'],
