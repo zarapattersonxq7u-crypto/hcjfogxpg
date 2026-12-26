@@ -9,7 +9,7 @@ import MatchList from '../components/MatchList';
 import TeamBadge from '../components/TeamBadge';
 import { EmptyState, ErrorState, SectionHeader, SkeletonList } from '../components/States';
 import { IconStar } from '../components/icons';
-import { SourceFootnote, isLiveState } from './HomePage';
+import { isLiveState } from './HomePage';
 
 const MAX_TEAMS_FOR_FIXTURES = 6;
 
